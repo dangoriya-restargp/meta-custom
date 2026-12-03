@@ -1,0 +1,23 @@
+# Yocto/Kas build artifacts
+build/
+tmp/
+deploy/
+sstate-cache/
+downloads/
+
+# BitBake
+*.pyc
+*.pyo
+__pycache__/
+*.bb.cache
+*.bbappend.cache
+
+# IDE/Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
