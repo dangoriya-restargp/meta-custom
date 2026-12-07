@@ -18,15 +18,16 @@ SRC_URI = "file://src/"
 S = "${WORKDIR}/src"
 # ============================================================
 
+FILESEXTRAPATHS:prepend := "${THISDIR}:"
+
 # Choose your build system: cmake, meson, autotools, or plain make
 inherit cmake
 
-# Install binary to /usr/bin/myapp
-do_install() {
-    install -d ${D}${bindir}
-    install -m 0755 ${S}/myapp ${D}${bindir}/
-}
+# NO do_install() NEEDED - inherit cmake provides it automatically
+# It runs: cmake --install ${B} --prefix ${D}
+# Which uses your CMakeLists.txt: install(TARGETS myapp DESTINATION bin)
 
 # Package name (used in IMAGE_INSTALL)
-PACKAGES = "${PN}"
+PACKAGES = "${PN} ${PN}-dbg"
 FILES:${PN} = "${bindir}/myapp"
+# ${PN}-dbg automatically gets ${bindir}/.debug, ${libdir}/.debug, etc.
