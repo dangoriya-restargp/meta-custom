@@ -1,0 +1,76 @@
+# YOLOv2-COCO Demo Configuration File
+# Generated automatically - edit values as needed
+# Lines starting with # are comments
+
+# ============================================================
+# Model Configuration
+# ============================================================
+# Single model (used if model_paths is empty)
+model_path: ""
+
+# Multiple models for A/B comparison (repeat --nb on command line)
+# Format: list of model paths
+model_paths: []
+
+# Display names for models (parallel to model_paths)
+model_display_names: []
+
+# ============================================================
+# Detection Parameters
+# ============================================================
+# Minimum confidence score to keep a detection (0.0 - 1.0)
+# Lower = more detections but more false positives
+confidence_threshold: 0.25
+
+# IoU threshold for Non-Maximum Suppression (0.0 - 1.0)
+# Lower = stricter overlap removal
+nms_iou_threshold: 0.45
+
+# Maximum number of detections to keep after NMS
+max_detections: 100
+
+# ============================================================
+# Input/Output Configuration
+# ============================================================
+# Input mode: camera or image
+input_mode: camera
+image_folder: "input/images/"
+num_frames: -1
+num_images: -1
+
+# Camera capture resolution (0 = default)
+width: 0
+height: 0
+
+# ============================================================
+# Display Configuration
+# ============================================================
+osd_width: 1280
+osd_height: 720
+title: "YOLOv2-COCO Demo"
+fixed_fps: 0.0
+
+# ============================================================
+# Multi-Model Session Switching
+# ============================================================
+# Seconds between automatic model switches (0 = disabled)
+session_switch_interval: 5.0
+
+# ============================================================
+# Info Display (OSD Overlay)
+# ============================================================
+show_fps: true
+show_inference: true
+show_memory: false
+show_dram: false
+show_dram_per_frame: false
+show_temperature: false
+show_title: true
+
+# ============================================================
+# Debug/Dump Options
+# ============================================================
+debug_dir: ""
+dump_dir: ""
+dump_format: "jpg"
+dump_quality: "high"
