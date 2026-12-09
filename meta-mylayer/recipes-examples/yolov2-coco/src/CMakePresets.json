@@ -8,16 +8,11 @@
     {
       "name": "yocto-sdk-release",
       "displayName": "Yocto SDK Release (default)",
-      "description": "Cross-compile for the Yocto target; source the SDK environment before opening VS Code.",
+      "description": "Cross-compile for the Yocto target using the SDK environment loaded by the VS Code CMake wrapper.",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build-yocto-sdk-release",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release"
-      },
-      "condition": {
-        "type": "notEquals",
-        "lhs": "${env.PKG_CONFIG_SYSROOT_DIR}",
-        "rhs": ""
       }
     }
   ],

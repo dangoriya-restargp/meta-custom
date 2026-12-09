@@ -1,4 +1,6 @@
 {
+  "cmake.cmakePath": "${workspaceFolder}/.vscode/cmake-yocto.sh",
+  "cmake.configureOnOpen": true,
   "cmake.useCMakePresets": "always",
   "cmake.buildBeforeRun": true,
   "cmake.pinnedCommands": [
