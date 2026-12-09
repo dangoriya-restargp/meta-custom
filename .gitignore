@@ -1,5 +1,6 @@
 # Yocto/Kas build artifacts
 build/
+build-*/
 tmp/
 deploy/
 sstate-cache/
@@ -13,7 +14,7 @@ __pycache__/
 *.bbappend.cache
 
 # IDE/Editor
-.vscode/
+# .vscode/
 .idea/
 *.swp
 *.swo

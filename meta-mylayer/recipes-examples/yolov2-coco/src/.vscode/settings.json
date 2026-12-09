@@ -1,0 +1,15 @@
+{
+  "cmake.configureSettings": {},
+  "cmake.buildBeforeRun": true,
+  "cmake.generator": "Ninja",
+  "cmake.pinnedCommands": [
+    "workbench.action.tasks.configureTaskRunner",
+    "workbench.action.tasks.runTask"
+  ],
+  "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools",
+  "C_Cpp.intelliSenseEngine": "default",
+  "files.associations": {
+    "*.hpp": "cpp",
+    "*.h": "c"
+  }
+}

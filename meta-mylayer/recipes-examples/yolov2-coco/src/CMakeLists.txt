@@ -42,19 +42,110 @@ set(CMAKE_CXX_FLAGS_DEBUG "-g -O0 -DDEBUG")
 set(CMAKE_CXX_FLAGS_RELEASE "-O2 -DNDEBUG")
 
 # ============================================================
-# Include directories
+# Compile definitions for A3000/YOLOv2-COCO
+# ============================================================
+add_compile_definitions(
+    USE_DI1
+    WITH_ML
+    WITHOUT_OPENCV
+)
+
+# ============================================================
+# Include directories & dependencies
 # ============================================================
 # Local includes
 include_directories(${CMAKE_CURRENT_SOURCE_DIR})
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../common)
 
-# System includes from Yocto sysroot (set up by cmake class)
-# libdi1media headers (cv_image.h, vgaux.h, etc.)
-include_directories(${CMAKE_SYSROOT}/usr/include/di1media)
-# libdrm headers (needed by di1media)
-include_directories(${CMAKE_SYSROOT}/usr/include/libdrm)
-# a3000 headers
-include_directories(${CMAKE_SYSROOT}/usr/include)
+# Dependencies: libdi1media, liba3000, liba3000_inferencer
+# Three build scenarios:
+# 1. Yocto SDK (cross-compile): PKG_CONFIG_SYSROOT_DIR points to the target sysroot
+# 2. Yocto BitBake build: CMAKE_SYSROOT is set by toolchain.cmake, use sysroot paths
+# 3. Native build (host): use system pkg-config
+
+if(CMAKE_CROSSCOMPILING AND DEFINED ENV{PKG_CONFIG_SYSROOT_DIR})
+    # Yocto SDK sysroots may provide the development files without pkg-config metadata.
+    set(YOCTO_SDK_SYSROOT "$ENV{PKG_CONFIG_SYSROOT_DIR}")
+    find_path(DI1MEDIA_INCLUDE_DIR
+        NAMES vgaux.h
+        PATHS "${YOCTO_SDK_SYSROOT}/usr/include/di1media"
+        NO_DEFAULT_PATH
+    )
+    find_path(A3000_INCLUDE_DIR
+        NAMES a3000_inferencer.h
+        PATHS "${YOCTO_SDK_SYSROOT}/usr/include"
+        NO_DEFAULT_PATH
+    )
+    find_library(DI1MEDIA_LIBRARY
+        NAMES di1media
+        PATHS "${YOCTO_SDK_SYSROOT}/usr/lib" "${YOCTO_SDK_SYSROOT}/lib"
+        NO_DEFAULT_PATH
+    )
+    find_library(A3000_LIBRARY
+        NAMES a3000
+        PATHS "${YOCTO_SDK_SYSROOT}/usr/lib" "${YOCTO_SDK_SYSROOT}/lib"
+        NO_DEFAULT_PATH
+    )
+    find_library(A3000_INFERENCER_LIBRARY
+        NAMES a3000_inferencer
+        PATHS "${YOCTO_SDK_SYSROOT}/usr/lib" "${YOCTO_SDK_SYSROOT}/lib"
+        NO_DEFAULT_PATH
+    )
+
+    if(NOT DI1MEDIA_INCLUDE_DIR OR NOT A3000_INCLUDE_DIR OR
+       NOT DI1MEDIA_LIBRARY OR NOT A3000_LIBRARY OR NOT A3000_INFERENCER_LIBRARY)
+        message(FATAL_ERROR
+            "Required YOLOv2 development files were not found in SDK sysroot: "
+            "${YOCTO_SDK_SYSROOT}")
+    endif()
+
+    set(YOLOV2_INCLUDE_DIRS
+        ${DI1MEDIA_INCLUDE_DIR}
+        ${A3000_INCLUDE_DIR}
+    )
+
+    set(YOLOV2_LIBS
+        ${DI1MEDIA_LIBRARY}
+        ${A3000_LIBRARY}
+        ${A3000_INFERENCER_LIBRARY}
+        pthread
+    )
+
+elseif(CMAKE_CROSSCOMPILING AND DEFINED CMAKE_SYSROOT)
+    # Yocto BitBake build - toolchain.cmake sets CMAKE_SYSROOT
+    # Headers are in sysroot
+    include_directories(${CMAKE_SYSROOT}/usr/include/di1media)
+    include_directories(${CMAKE_SYSROOT}/usr/include/libdrm)
+    include_directories(${CMAKE_SYSROOT}/usr/include)
+
+    # Libraries found via CMAKE_FIND_ROOT_PATH
+    set(YOLOV2_LIBS
+        di1media
+        a3000
+        a3000_inferencer
+        pthread
+    )
+
+else()
+    # Native build (host) - use system pkg-config
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(DI1MEDIA REQUIRED di1media)
+    pkg_check_modules(A3000 REQUIRED a3000)
+    pkg_check_modules(A3000_INFERENCER REQUIRED a3000_inferencer)
+
+    set(YOLOV2_INCLUDE_DIRS
+        ${DI1MEDIA_INCLUDE_DIRS}
+        ${A3000_INCLUDE_DIRS}
+        ${A3000_INFERENCER_INCLUDE_DIRS}
+    )
+
+    set(YOLOV2_LIBS
+        ${DI1MEDIA_LIBRARIES}
+        ${A3000_LIBRARIES}
+        ${A3000_INFERENCER_LIBRARIES}
+        pthread
+    )
+endif()
 
 # ============================================================
 # Source files
@@ -76,21 +167,13 @@ set(SOURCES
 # ============================================================
 add_executable(yolov2-coco ${SOURCES})
 
-# Link libraries - Yocto's cmake class sets up library search paths via sysroot
-# Just use library names directly
-target_link_libraries(yolov2-coco PRIVATE
-    di1media
-    a3000
-    a3000_inferencer
-    pthread
-)
+# Add dependency include directories
+if(DEFINED YOLOV2_INCLUDE_DIRS)
+    target_include_directories(yolov2-coco PRIVATE ${YOLOV2_INCLUDE_DIRS})
+endif()
 
-# Compile definitions for A3000/YOLOv2-COCO
-target_compile_definitions(yolov2-coco PRIVATE
-    USE_DI1
-    WITH_ML
-    WITHOUT_OPENCV
-)
+# Link libraries
+target_link_libraries(yolov2-coco PRIVATE ${YOLOV2_LIBS})
 
 # ============================================================
 # Install target
@@ -117,16 +200,22 @@ add_custom_target(copy_config
 add_dependencies(yolov2-coco copy_config)
 
 # Target to run the application (for native builds)
-add_custom_target(run
-    COMMAND ${CMAKE_CURRENT_BINARY_DIR}/yolov2-coco --help
-    DEPENDS yolov2-coco
-    COMMENT "Running yolov2-coco with --help"
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-)
+if(NOT CMAKE_CROSSCOMPILING)
+    add_custom_target(run
+        COMMAND ${CMAKE_CURRENT_BINARY_DIR}/yolov2-coco --help
+        DEPENDS yolov2-coco
+        COMMENT "Running yolov2-coco with --help"
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    )
+endif()
 
 # Print summary
 message(STATUS "==========================================")
 message(STATUS "Project: ${PROJECT_NAME} v${PROJECT_VERSION}")
 message(STATUS "Build type: ${CMAKE_BUILD_TYPE}")
 message(STATUS "C++ standard: ${CMAKE_CXX_STANDARD}")
+message(STATUS "Cross-compiling: ${CMAKE_CROSSCOMPILING}")
+if(DEFINED ENV{PKG_CONFIG_SYSROOT_DIR})
+    message(STATUS "Yocto SDK: $ENV{PKG_CONFIG_SYSROOT_DIR}")
+endif()
 message(STATUS "==========================================")
