@@ -1,7 +1,6 @@
 {
-  "cmake.configureSettings": {},
+  "cmake.useCMakePresets": "always",
   "cmake.buildBeforeRun": true,
-  "cmake.generator": "Ninja",
   "cmake.pinnedCommands": [
     "workbench.action.tasks.configureTaskRunner",
     "workbench.action.tasks.runTask"

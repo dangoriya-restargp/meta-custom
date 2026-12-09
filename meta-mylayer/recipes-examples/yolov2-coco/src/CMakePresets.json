@@ -1,54 +1,18 @@
 {
   "version": 6,
-  "cmakeMinimumRequired": { "major": 3, "minor": 10 },
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 10
+  },
   "configurePresets": [
     {
-      "name": "native-debug",
-      "displayName": "Native Debug",
-      "description": "Native build for host development",
-      "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build-native",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug",
-        "ENABLE_DEBUG": "ON"
-      }
-    },
-    {
-      "name": "native-release",
-      "displayName": "Native Release",
-      "description": "Native build optimized",
-      "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build-native-release",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release",
-        "ENABLE_DEBUG": "OFF"
-      }
-    },
-    {
-      "name": "yocto-sdk-debug",
-      "displayName": "Yocto SDK Debug",
-      "description": "Cross-compile using Yocto SDK (source environment-setup first)",
-      "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build-yocto-sdk",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug",
-        "ENABLE_DEBUG": "ON"
-      },
-      "condition": {
-        "type": "notEquals",
-        "lhs": "${env.PKG_CONFIG_SYSROOT_DIR}",
-        "rhs": ""
-      }
-    },
-    {
       "name": "yocto-sdk-release",
-      "displayName": "Yocto SDK Release",
-      "description": "Cross-compile optimized using Yocto SDK",
+      "displayName": "Yocto SDK Release (default)",
+      "description": "Cross-compile for the Yocto target; source the SDK environment before opening VS Code.",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build-yocto-sdk-release",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release",
-        "ENABLE_DEBUG": "OFF"
+        "CMAKE_BUILD_TYPE": "Release"
       },
       "condition": {
         "type": "notEquals",
@@ -58,9 +22,9 @@
     }
   ],
   "buildPresets": [
-    { "name": "native-debug", "configurePreset": "native-debug" },
-    { "name": "native-release", "configurePreset": "native-release" },
-    { "name": "yocto-sdk-debug", "configurePreset": "yocto-sdk-debug" },
-    { "name": "yocto-sdk-release", "configurePreset": "yocto-sdk-release" }
+    {
+      "name": "yocto-sdk-release",
+      "configurePreset": "yocto-sdk-release"
+    }
   ]
 }
