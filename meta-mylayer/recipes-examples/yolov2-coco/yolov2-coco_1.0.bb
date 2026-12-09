@@ -6,9 +6,10 @@ LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda
 # Allow BitBake to find src/ in the recipe directory
 FILESEXTRAPATHS:prepend := "${THISDIR}:"
 
-# Fetch source from recipe directory (both src/ and common/ like ppyoloe-demo)
+# Keep src/ and common/ under one Yocto-mapped source root for debug paths.
 SRC_URI = "file://src/ file://common/"
-S = "${WORKDIR}/src"
+S = "${WORKDIR}"
+OECMAKE_SOURCEPATH = "${S}/src"
 
 # Use CMake build system (like myapp)
 inherit cmake
