@@ -48,19 +48,19 @@ if(NOT DI1MEDIA_INCLUDE_DIR OR NOT A3000_INCLUDE_DIR OR
 endif()
 
 add_executable(yolov2-coco
-    main.cpp
-    yolov2_coco.cpp
-    yolov2_coco_config.cpp
-    ../common/inference_common.cpp
-    ../common/model_config.cpp
-    ../common/drawing_utils.cpp
-    ../common/utils.cpp
-    ../common/time_logger.cpp
+    src/main.cpp
+    src/yolov2_coco.cpp
+    src/yolov2_coco_config.cpp
+    common/inference_common.cpp
+    common/model_config.cpp
+    common/drawing_utils.cpp
+    common/utils.cpp
+    common/time_logger.cpp
 )
 
 target_include_directories(yolov2-coco PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../common"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/common"
     "${DI1MEDIA_INCLUDE_DIR}"
     "${A3000_INCLUDE_DIR}"
     "${YOCTO_SYSROOT}/usr/include/libdrm"
@@ -81,7 +81,7 @@ target_link_libraries(yolov2-coco PRIVATE
 
 add_custom_target(copy_config
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${CMAKE_CURRENT_SOURCE_DIR}/yolov2-coco.yaml"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/yolov2-coco.yaml"
         "${CMAKE_CURRENT_BINARY_DIR}/yolov2-coco.yaml"
     COMMENT "Copying default config file to build directory"
 )

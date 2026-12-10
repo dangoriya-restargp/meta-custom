@@ -3,13 +3,13 @@ SUMMARY = "YOLOv2-COCO Demo Application"
 LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda2f7b4f302"
 
-# Allow BitBake to find src/ in the recipe directory
+# Allow BitBake to find the project sources in the recipe directory
 FILESEXTRAPATHS:prepend := "${THISDIR}:"
 
-# Keep src/ and common/ under one Yocto-mapped source root for debug paths.
-SRC_URI = "file://src/ file://common/"
+# Keep the CMake project root, src/, and common/ under one source root.
+SRC_URI = "file://CMakeLists.txt file://src/ file://common/"
 S = "${WORKDIR}"
-OECMAKE_SOURCEPATH = "${S}/src"
+OECMAKE_SOURCEPATH = "${S}"
 
 # Use CMake build system (like myapp)
 inherit cmake
