@@ -1,0 +1,24 @@
+# meta-mylayer/recipes-examples/yolo-uat/yolo-uat_1.0.bb
+SUMMARY = "Simple Camera Display Demo using Di1Media"
+LICENSE = "MIT"
+LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda2f7b4f302"
+
+# Allow BitBake to find the project sources in the recipe directory
+FILESEXTRAPATHS:prepend := "${THISDIR}:"
+
+# Keep the CMake project root and src/ under one source root
+SRC_URI = "file://CMakeLists.txt file://src/"
+S = "${WORKDIR}"
+OECMAKE_SOURCEPATH = "${S}"
+
+# Use CMake build system
+inherit cmake
+
+# Dependencies - only libdi1media (no liba3000 for inference)
+DEPENDS = "libdi1media"
+RDEPENDS:${PN} = "libdi1media"
+
+# Package installs /usr/bin/yolo-uat
+FILES:${PN} = "${bindir}/yolo-uat"
+
+COMPATIBLE_MACHINE = "icatch-v9-dualos"
