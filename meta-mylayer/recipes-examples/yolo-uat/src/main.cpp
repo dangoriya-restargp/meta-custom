@@ -16,7 +16,9 @@
 #include "cv_mem.h"
 #include "drm_plane.h"
 #include "vgaux.h"
+#include "yolo_detector.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <csignal>
 #include <cstdint>
@@ -28,13 +30,23 @@
 #include <new>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <string>
+#include <vector>
 
 extern VGAUX_FONT DejaVuSansMono;
 
 namespace yolo_uat {
 
+const char* kCocoClassNames[20] = {
+    "aeroplane", "bicycle", "bird", "boat", "bottle",
+    "bus", "car", "cat", "chair", "cow",
+    "diningtable", "dog", "horse", "motorbike", "person",
+    "pottedplant", "sheep", "sofa", "train", "tvmonitor"
+};
+
 struct CameraDisplayConfig {
     // Change these defaults to use a different camera mode or overlay size.
+    std::string model_path;
     const char* camera_device = "/dev/video0";
     uint32_t camera_width = 1920;
     uint32_t camera_height = 1088;
@@ -42,6 +54,8 @@ struct CameraDisplayConfig {
     uint32_t osd_width = 1280;
     uint32_t osd_height = 720;
     const char* application_name = "YOLO-UAT Camera Display";
+    float confidence_threshold = 0.25f;
+    float nms_iou_threshold = 0.45f;
 };
 
 volatile sig_atomic_t g_running = 1;
@@ -109,21 +123,28 @@ void handle_signal(int) {
 }
 
 /**
- * VG AUX needs the DMP OpenVG kernel driver. Load it if boot did not.
+ * A3000 inference and VG AUX use separate kernel drivers.
+ * Load both before initializing the model or OpenVG context.
  */
-bool ensure_vg_kernel_module() {
-    if (access("/sys/module/dmpvgkm", F_OK) == 0) {
-        return true;
-    }
+bool ensure_inference_kernel_modules() {
+    for (const char* module_name : {"a3000", "dmpvgkm"}) {
+        char sysfs_path[64];
+        std::snprintf(sysfs_path, sizeof(sysfs_path),
+                      "/sys/module/%s", module_name);
+        if (access(sysfs_path, F_OK) == 0) {
+            continue;
+        }
 
-    std::cout << "Loading dmpvgkm kernel module..." << std::endl;
-    const int status = std::system("modprobe dmpvgkm");
-    if (status == -1 || !WIFEXITED(status) || WEXITSTATUS(status) != 0 ||
-        access("/sys/module/dmpvgkm", F_OK) != 0) {
-        std::cerr << "ERROR: VG AUX requires dmpvgkm. Run as root or load it with "
-                     "'modprobe dmpvgkm'."
-                  << std::endl;
-        return false;
+        char command[128];
+        std::snprintf(command, sizeof(command), "modprobe %s", module_name);
+        const int status = std::system(command);
+        if (status == -1 || !WIFEXITED(status) || WEXITSTATUS(status) != 0 ||
+            access(sysfs_path, F_OK) != 0) {
+            std::cerr << "ERROR: Required kernel module '" << module_name
+                      << "' could not be loaded. Try 'modprobe " << module_name
+                      << "' as root." << std::endl;
+            return false;
+        }
     }
     return true;
 }
@@ -269,7 +290,10 @@ bool copy_camera_frame(const video_frame_t& frame, DrmPlaneSurface& primary) {
 /**
  * Draw the app name and latest measured display FPS into the OSD surfaces.
  */
-void draw_overlay(const CameraDisplayConfig& config, float fps) {
+void draw_overlay(const CameraDisplayConfig& config,
+                  const YoloDetector& detector,
+                  const std::vector<Detection>& detections,
+                  float fps) {
     char fps_text[32];
     std::snprintf(fps_text, sizeof(fps_text), "FPS: %.1f", fps);
 
@@ -278,6 +302,49 @@ void draw_overlay(const CameraDisplayConfig& config, float fps) {
     vgaux_drawStrokeRect(16.0f, 16.0f, 420.0f, 100.0f);
     vgaux_drawText(&DejaVuSansMono, config.application_name, 28.0f, 56.0f, 20.0f);
     vgaux_drawText(&DejaVuSansMono, fps_text, 28.0f, 94.0f, 20.0f);
+
+    const float model_width = static_cast<float>(detector.model_width());
+    const float model_height = static_cast<float>(detector.model_height());
+    const float camera_width = static_cast<float>(config.camera_width);
+    const float camera_height = static_cast<float>(config.camera_height);
+    const float scale =
+        std::min(model_width / camera_width, model_height / camera_height);
+    const float scaled_camera_width = camera_width * scale;
+    const float scaled_camera_height = camera_height * scale;
+    const float letterbox_x = (model_width - scaled_camera_width) / 2.0f;
+    const float letterbox_y = (model_height - scaled_camera_height) / 2.0f;
+
+    vgaux_lineWidth(3.0f);
+    vgaux_color(VGAUX_CYAN, VGAUX_CYAN, 1.0f, 1.0f);
+    for (const Detection& detection : detections) {
+        // Remove model letterbox, map to camera pixels, then map to OSD pixels.
+        float x1 = (detection.x1 - letterbox_x) / scale;
+        float y1 = (detection.y1 - letterbox_y) / scale;
+        float x2 = (detection.x2 - letterbox_x) / scale;
+        float y2 = (detection.y2 - letterbox_y) / scale;
+
+        x1 = std::max(0.0f, std::min(camera_width, x1));
+        y1 = std::max(0.0f, std::min(camera_height, y1));
+        x2 = std::max(0.0f, std::min(camera_width, x2));
+        y2 = std::max(0.0f, std::min(camera_height, y2));
+
+        const float osd_x1 = x1 / camera_width * config.osd_width;
+        const float osd_x2 = x2 / camera_width * config.osd_width;
+        const float osd_y1 = y1 / camera_height * config.osd_height;
+        const float osd_y2 = y2 / camera_height * config.osd_height;
+
+        vgaux_drawStrokeRect(osd_x1, osd_y1, osd_x2 - osd_x1, osd_y2 - osd_y1);
+
+        if (detection.class_id >= 0 && detection.class_id < 20) {
+            char label[64];
+            std::snprintf(label, sizeof(label), "%s %.0f%%",
+                          kCocoClassNames[detection.class_id],
+                          detection.confidence * 100.0f);
+            vgaux_drawText(&DejaVuSansMono, label,
+                           osd_x1, osd_y2 + 20.0f, 18.0f);
+        }
+    }
+
     vgaux_swapbuffers();
 }
 
@@ -306,7 +373,9 @@ int commit_display(AppResources& app) {
  * Future YOLO-Coco processing can be added after a frame is captured and
  * before it is released; detection drawing can be added in draw_overlay().
  */
-void run_camera_display(AppResources& app, const CameraDisplayConfig& config) {
+void run_camera_display(AppResources& app,
+                        YoloDetector& detector,
+                        const CameraDisplayConfig& config) {
     std::signal(SIGINT, handle_signal);
     std::signal(SIGTERM, handle_signal);
 
@@ -325,14 +394,21 @@ void run_camera_display(AppResources& app, const CameraDisplayConfig& config) {
             continue;
         }
 
-        // Future inference stage: preprocess and run the model while this frame is valid.
+        std::vector<Detection> detections;
+        di1media::Image camera_image(
+            frame.width, frame.height, frame.paddr,
+            static_cast<uint8_t*>(frame.vaddr),
+            di1media::VIDEO_FMT_ICA1,
+            static_cast<uint32_t>(frame.size));
+        detector.detect(camera_image, detections);
+
         const bool copied = copy_camera_frame(frame, app.primary);
         video_capture_release_frame(app.camera, &frame);
         if (!copied) {
             continue;
         }
 
-        draw_overlay(config, fps);
+        draw_overlay(config, detector, detections, fps);
         if (commit_display(app) != 0) {
             break;
         }
@@ -354,16 +430,23 @@ void run_camera_display(AppResources& app, const CameraDisplayConfig& config) {
 
 }
 
-int main() {
+int main(int argc, char* argv[]) {
     std::cout << "=========================================" << std::endl;
-    std::cout << "YOLO-UAT Camera Display" << std::endl;
+    std::cout << "YOLO-UAT YOLOv2-COCO Camera Detection" << std::endl;
     std::cout << "=========================================" << std::endl;
 
-    if (!yolo_uat::ensure_vg_kernel_module()) {
+    if (argc < 2) {
+        std::cerr << "Usage: " << argv[0] << " <yolov2-coco-model.bin>" << std::endl;
+        return 1;
+    }
+
+    if (!yolo_uat::ensure_inference_kernel_modules()) {
         return 1;
     }
 
     yolo_uat::CameraDisplayConfig config;
+    config.model_path = argv[1];
+    config.application_name = "YOLO-UAT YOLOv2-COCO";
     yolo_uat::AppResources app;
     // CMA must be ready before camera and DRM buffers are allocated.
     di1media::video_mem_init();
@@ -375,6 +458,17 @@ int main() {
         return 1;
     }
 
-    yolo_uat::run_camera_display(app, config);
+    yolo_uat::YoloDetector detector(
+        config.model_path,
+        config.confidence_threshold,
+        config.nms_iou_threshold,
+        100);
+    if (!detector.is_ready()) {
+        std::cerr << "ERROR: " << detector.last_error() << std::endl;
+        return 1;
+    }
+
+    std::cout << "YOLOv2-COCO model ready: " << config.model_path << std::endl;
+    yolo_uat::run_camera_display(app, detector, config);
     return 0;
 }

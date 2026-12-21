@@ -14,9 +14,9 @@ OECMAKE_SOURCEPATH = "${S}"
 # Use CMake build system
 inherit cmake
 
-# Dependencies - only libdi1media (no liba3000 for inference)
-DEPENDS = "libdi1media"
-RDEPENDS:${PN} = "libdi1media"
+# Runtime dependencies for Di1Media display/camera and A3000 inference
+DEPENDS = "liba3000 libdi1media"
+RDEPENDS:${PN} = "liba3000 libdi1media"
 
 # Package installs /usr/bin/yolo-uat
 FILES:${PN} = "${bindir}/yolo-uat"

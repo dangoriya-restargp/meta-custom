@@ -56,10 +56,29 @@ find_library(DRM_LIBRARY
     NO_DEFAULT_PATH
 )
 
+find_path(A3000_INCLUDE_DIR
+    NAMES a3000_inferencer.h
+    PATHS "${YOCTO_SYSROOT}/usr/include"
+    NO_DEFAULT_PATH
+)
+
+find_library(A3000_LIBRARY
+    NAMES a3000
+    PATHS "${YOCTO_SYSROOT}/usr/lib" "${YOCTO_SYSROOT}/lib"
+    NO_DEFAULT_PATH
+)
+
+find_library(A3000_INFERENCER_LIBRARY
+    NAMES a3000_inferencer
+    PATHS "${YOCTO_SYSROOT}/usr/lib" "${YOCTO_SYSROOT}/lib"
+    NO_DEFAULT_PATH
+)
+
 # ---------------------------------------------------------------------------
 # Verify all dependencies found
 # ---------------------------------------------------------------------------
-if(NOT DI1MEDIA_INCLUDE_DIR OR NOT DI1MEDIA_LIBRARY OR NOT DRM_INCLUDE_DIR OR NOT DRM_LIBRARY)
+if(NOT DI1MEDIA_INCLUDE_DIR OR NOT DI1MEDIA_LIBRARY OR NOT DRM_INCLUDE_DIR OR NOT DRM_LIBRARY
+   OR NOT A3000_INCLUDE_DIR OR NOT A3000_LIBRARY OR NOT A3000_INFERENCER_LIBRARY)
     message(FATAL_ERROR
         "Required development files not found in ${YOCTO_SYSROOT}\n"
         "DI1MEDIA_INCLUDE_DIR: ${DI1MEDIA_INCLUDE_DIR}\n"
@@ -78,6 +97,7 @@ message(STATUS "Found DRM: ${DRM_INCLUDE_DIR}")
 # Only main.cpp - no YOLO, no inference, no complex pipeline
 add_executable(yolo-uat
     src/main.cpp
+    src/yolo_detector.cpp
 )
 
 # Include directories
@@ -85,11 +105,13 @@ target_include_directories(yolo-uat PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${DI1MEDIA_INCLUDE_DIR}"
     "${DRM_INCLUDE_DIR}"
+    "${A3000_INCLUDE_DIR}"
 )
 
 # Compile definitions
 target_compile_definitions(yolo-uat PRIVATE
     USE_DI1          # Use Di1Media library
+    WITH_ML
     WITHOUT_OPENCV   # No OpenCV dependency
 )
 
@@ -97,6 +119,8 @@ target_compile_definitions(yolo-uat PRIVATE
 target_link_libraries(yolo-uat PRIVATE
     "${DI1MEDIA_LIBRARY}"
     "${DRM_LIBRARY}"
+    "${A3000_LIBRARY}"
+    "${A3000_INFERENCER_LIBRARY}"
     pthread          # For std::thread, std::atomic
 )
 
