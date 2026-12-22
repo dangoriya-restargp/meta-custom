@@ -37,13 +37,6 @@ extern VGAUX_FONT DejaVuSansMono;
 
 namespace yolo_uat {
 
-const char* kCocoClassNames[20] = {
-    "aeroplane", "bicycle", "bird", "boat", "bottle",
-    "bus", "car", "cat", "chair", "cow",
-    "diningtable", "dog", "horse", "motorbike", "person",
-    "pottedplant", "sheep", "sofa", "train", "tvmonitor"
-};
-
 struct CameraDisplayConfig {
     // Change these defaults to use a different camera mode or overlay size.
     std::string model_path;
@@ -54,8 +47,10 @@ struct CameraDisplayConfig {
     uint32_t osd_width = 1280;
     uint32_t osd_height = 720;
     const char* application_name = "YOLO-UAT Camera Display";
+    // Original YOLOv2-Coco thresholds.
     float confidence_threshold = 0.25f;
     float nms_iou_threshold = 0.45f;
+
 };
 
 volatile sig_atomic_t g_running = 1;
@@ -307,21 +302,15 @@ void draw_overlay(const CameraDisplayConfig& config,
     const float model_height = static_cast<float>(detector.model_height());
     const float camera_width = static_cast<float>(config.camera_width);
     const float camera_height = static_cast<float>(config.camera_height);
-    const float scale =
-        std::min(model_width / camera_width, model_height / camera_height);
-    const float scaled_camera_width = camera_width * scale;
-    const float scaled_camera_height = camera_height * scale;
-    const float letterbox_x = (model_width - scaled_camera_width) / 2.0f;
-    const float letterbox_y = (model_height - scaled_camera_height) / 2.0f;
-
     vgaux_lineWidth(3.0f);
     vgaux_color(VGAUX_CYAN, VGAUX_CYAN, 1.0f, 1.0f);
     for (const Detection& detection : detections) {
-        // Remove model letterbox, map to camera pixels, then map to OSD pixels.
-        float x1 = (detection.x1 - letterbox_x) / scale;
-        float y1 = (detection.y1 - letterbox_y) / scale;
-        float x2 = (detection.x2 - letterbox_x) / scale;
-        float y2 = (detection.y2 - letterbox_y) / scale;
+        // Direct model 416x416 -> original camera mapping, matching the
+        // Windows cv2.resize(..., (416,416)) reference preprocessing.
+        float x1 = detection.x1 / model_width * camera_width;
+        float y1 = detection.y1 / model_height * camera_height;
+        float x2 = detection.x2 / model_width * camera_width;
+        float y2 = detection.y2 / model_height * camera_height;
 
         x1 = std::max(0.0f, std::min(camera_width, x1));
         y1 = std::max(0.0f, std::min(camera_height, y1));
@@ -330,18 +319,38 @@ void draw_overlay(const CameraDisplayConfig& config,
 
         const float osd_x1 = x1 / camera_width * config.osd_width;
         const float osd_x2 = x2 / camera_width * config.osd_width;
-        const float osd_y1 = y1 / camera_height * config.osd_height;
-        const float osd_y2 = y2 / camera_height * config.osd_height;
 
-        vgaux_drawStrokeRect(osd_x1, osd_y1, osd_x2 - osd_x1, osd_y2 - osd_y1);
+        // Convert from top-left camera image coordinates to OpenVG coordinates,
+        // whose origin is bottom-left and whose Y axis points upward.
+        const float top_y = y1 / camera_height * config.osd_height;
+        const float bottom_y = y2 / camera_height * config.osd_height;
+        const float osd_bottom = config.osd_height - bottom_y;
+        const float osd_box_height = bottom_y - top_y;
 
-        if (detection.class_id >= 0 && detection.class_id < 20) {
+        vgaux_drawStrokeRect(
+            osd_x1,
+            osd_bottom,
+            osd_x2 - osd_x1,
+            osd_box_height);
+
+        if (detection.class_id >= 0 &&
+            detection.class_id < detector.num_classes()) {
             char label[64];
             std::snprintf(label, sizeof(label), "%s %.0f%%",
-                          kCocoClassNames[detection.class_id],
+                          detector.class_name(detection.class_id),
                           detection.confidence * 100.0f);
+            // Put labels above the box. Clamp the label position inside the OSD.
+            float label_x = osd_x1;
+            float label_y = osd_bottom + osd_box_height + 4.0f;
+            if (label_y + 20.0f > config.osd_height) {
+                label_y = osd_bottom - 22.0f;
+            }
+            label_x = std::max(0.0f, std::min(
+                label_x, static_cast<float>(config.osd_width) - 240.0f));
+            label_y = std::max(0.0f, label_y);
+
             vgaux_drawText(&DejaVuSansMono, label,
-                           osd_x1, osd_y2 + 20.0f, 18.0f);
+                           label_x, label_y, 18.0f);
         }
     }
 

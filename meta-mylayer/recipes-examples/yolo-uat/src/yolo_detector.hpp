@@ -29,7 +29,7 @@ struct Detection {
  *
  * It uses:
  * - one fixed-shape model input;
- * - one [1, 125, 13, 13] FP16 output tensor;
+ * - one [1, 125, 13, 13] or [1, 425, 13, 13] FP16 output tensor;
  * - five YOLOv2 anchors;
  * - 20 COCO classes.
  *
@@ -59,6 +59,8 @@ public:
     const char* last_error() const { return last_error_.c_str(); }
     int model_width() const { return model_width_; }
     int model_height() const { return model_height_; }
+    int num_classes() const { return num_classes_; }
+    const char* class_name(int class_id) const;
 
 private:
     bool initialize();

@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cfloat>
 #include <cstddef>
 #include <cstring>
 #include <iostream>
@@ -26,13 +27,34 @@ const char* kCocoClasses20[] = {
     "pottedplant", "sheep", "sofa", "train", "tvmonitor"
 };
 
-// Original YOLOv2-COCO anchors, expressed in grid-cell units.
+const char* kCocoClasses80[] = {
+    "person", "bicycle", "car", "motorcycle", "airplane",
+    "bus", "train", "truck", "boat", "traffic light",
+    "fire hydrant", "stop sign", "parking meter", "bench", "bird",
+    "cat", "dog", "horse", "sheep", "cow",
+    "elephant", "bear", "zebra", "giraffe", "backpack",
+    "umbrella", "handbag", "tie", "suitcase", "frisbee",
+    "skis", "snowboard", "sports ball", "kite", "baseball bat",
+    "baseball glove", "skateboard", "surfboard", "tennis racket",
+    "bottle", "wine glass", "cup", "fork", "knife",
+    "spoon", "bowl", "banana", "apple", "sandwich",
+    "orange", "broccoli", "carrot", "hot dog", "pizza",
+    "donut", "cake", "chair", "couch", "potted plant",
+    "bed", "dining table", "toilet", "tv", "laptop",
+    "mouse", "remote", "keyboard", "cell phone", "microwave",
+    "oven", "toaster", "sink", "refrigerator", "book",
+    "clock", "vase", "scissors", "teddy bear", "hair dryer",
+    "toothbrush"
+};
+
+// Anchors used by the official YOLOv2-COCO ONNX reference.
+// The previous 1.3221/3.1927 values belonged to a different YOLOv2 variant.
 const std::pair<float, float> kAnchors[] = {
-    {1.3221f, 1.73145f},
-    {3.19275f, 4.00944f},
-    {5.05587f, 8.09892f},
-    {9.47112f, 4.84053f},
-    {11.2364f, 10.0071f}
+    {0.57273f, 0.677385f},
+    {1.87446f, 2.06253f},
+    {3.33843f, 5.47434f},
+    {7.88282f, 3.52778f},
+    {9.77052f, 9.16828f}
 };
 
 } // namespace
@@ -118,15 +140,29 @@ bool YoloDetector::initialize() {
         return false;
     }
 
-    // Standard YOLOv2-COCO layout: [batch, 125, 13, 13].
+    // Standard layouts:
+    //   125 channels = 5 anchors * (5 + 20 COCO classes)
+    //   425 channels = 5 anchors * (5 + 80 COCO classes)
     const int output_channels = static_cast<int>(output_shape[1]);
     grid_height_ = static_cast<int>(output_shape[2]);
     grid_width_ = static_cast<int>(output_shape[3]);
 
+    std::cout << "Model I/O shapes:"
+              << " input[" << input_shape[0] << "," << input_shape[1]
+              << "," << input_shape[2] << "," << input_shape[3] << "]"
+              << " output[" << output_shape[0] << "," << output_shape[1]
+              << "," << output_shape[2] << "," << output_shape[3] << "]"
+              << std::endl;
+
     num_anchors_ = 5;
+    if (output_channels < 5 * num_anchors_ ||
+        (output_channels - 5 * num_anchors_) % num_anchors_ != 0) {
+        last_error_ = "Unsupported YOLOv2 output channel layout";
+        return false;
+    }
     num_classes_ = output_channels / num_anchors_ - 5;
-    if (num_classes_ != 20 || output_channels != num_anchors_ * (5 + num_classes_)) {
-        last_error_ = "Unsupported output shape; expected 125 channels (20 COCO classes)";
+    if (num_classes_ != 20 && num_classes_ != 80) {
+        last_error_ = "Unsupported YOLOv2 class count; expected 20 or 80";
         return false;
     }
 
@@ -206,9 +242,10 @@ bool YoloDetector::detect(const di1media::Image& camera_frame,
         di1media::VIDEO_FMT_RGB888_PLANE,
         input_memory_.size);
 
-    // Resize with letterboxing and normalize to /255.
+    // The Windows reference stretches BGR -> RGB to exactly 416x416.
+    // Use the same stretch preprocessing for the NPU input.
     if (di1media::image_preproc(
-            &model_input, &camera_frame, true, normalization_table_) < 0) {
+            &model_input, &camera_frame, false, normalization_table_) < 0) {
         last_error_ = "Failed to preprocess camera frame for YOLOv2";
         return false;
     }
@@ -229,6 +266,23 @@ bool YoloDetector::detect(const di1media::Image& camera_frame,
     const __fp16* output = reinterpret_cast<const __fp16*>(output_memory_.va);
     decode_output(output, detections);
     apply_nms(detections);
+
+    // Print a short diagnostic once per 30 inference calls. This is useful for
+    // confirming that the NPU output decodes into real detections.
+    static uint32_t diagnostic_count = 0;
+    if ((++diagnostic_count % 30) == 0) {
+        std::cout << "[YOLO] detections=" << detections.size();
+        if (!detections.empty()) {
+            std::cout << " top=["
+                      << detections[0].x1 << ","
+                      << detections[0].y1 << ","
+                      << detections[0].x2 << ","
+                      << detections[0].y2 << "]"
+                      << " class=" << detections[0].class_id
+                      << " confidence=" << detections[0].confidence;
+        }
+        std::cout << std::endl;
+    }
     return true;
 }
 
@@ -236,12 +290,25 @@ float YoloDetector::sigmoid(float value) const {
     return 1.0f / (1.0f + std::exp(-value));
 }
 
+const char* YoloDetector::class_name(int class_id) const {
+    if (num_classes_ == 80 &&
+        class_id >= 0 && class_id < 80) {
+        return kCocoClasses80[class_id];
+    }
+    if (num_classes_ == 20 &&
+        class_id >= 0 && class_id < 20) {
+        return kCocoClasses20[class_id];
+    }
+    return "unknown";
+}
+
 void YoloDetector::decode_output(const __fp16* output,
                                  std::vector<Detection>& detections) {
     detections.clear();
 
     // Layout: [batch, channels, grid_height, grid_width].
-    // 25 channels per anchor: tx, ty, tw, th, objectness, 20 classes.
+    // 25 channels per anchor for 20 classes.
+    // 85 channels per anchor for the official 80-class ONNX model.
     const int channels_per_anchor = 5 + num_classes_;
     const int stride_height = grid_width_;
     const int stride_channel = grid_height_ * grid_width_;
@@ -254,22 +321,34 @@ void YoloDetector::decode_output(const __fp16* output,
 
                 const float tx = static_cast<float>(output[base]);
                 const float ty = static_cast<float>(output[base + stride_channel]);
-                const float tw = static_cast<float>(output[base + 2 * stride_channel]);
-                const float th = static_cast<float>(output[base + 3 * stride_channel]);
+                const float tw = std::max(-10.0f, std::min(
+                    10.0f, static_cast<float>(output[base + 2 * stride_channel])));
+                const float th = std::max(-10.0f, std::min(
+                    10.0f, static_cast<float>(output[base + 3 * stride_channel])));
                 const float objectness =
                     sigmoid(static_cast<float>(output[base + 4 * stride_channel]));
 
-                float best_class_score = 0.0f;
+                float max_class_raw = -FLT_MAX;
+                for (int class_id = 0; class_id < num_classes_; ++class_id) {
+                    max_class_raw = std::max(max_class_raw,
+                        static_cast<float>(
+                            output[base + (5 + class_id) * stride_channel]));
+                }
+
+                float class_sum = 0.0f;
                 int best_class_id = -1;
+                float best_class_score = 0.0f;
                 for (int class_id = 0; class_id < num_classes_; ++class_id) {
                     const float raw_score = static_cast<float>(
                         output[base + (5 + class_id) * stride_channel]);
-                    const float class_score = sigmoid(raw_score);
-                    if (class_score > best_class_score) {
-                        best_class_score = class_score;
+                    const float exp_score = std::exp(raw_score - max_class_raw);
+                    class_sum += exp_score;
+                    if (exp_score > best_class_score) {
+                        best_class_score = exp_score;
                         best_class_id = class_id;
                     }
                 }
+                best_class_score /= class_sum;
 
                 if (best_class_id < 0) {
                     continue;
@@ -314,41 +393,44 @@ void YoloDetector::apply_nms(std::vector<Detection>& detections) {
                   return left.confidence > right.confidence;
               });
 
-    std::vector<bool> suppressed(detections.size(), false);
     std::vector<Detection> final_detections;
     final_detections.reserve(static_cast<size_t>(max_detections_));
 
-    for (size_t i = 0; i < detections.size() &&
-         final_detections.size() < static_cast<size_t>(max_detections_);
-         ++i) {
-        if (suppressed[i]) {
-            continue;
-        }
-
-        final_detections.push_back(detections[i]);
-        for (size_t j = i + 1; j < detections.size(); ++j) {
-            if (suppressed[j]) {
+    for (int class_id = 0; class_id < num_classes_; ++class_id) {
+        std::vector<bool> suppressed(detections.size(), false);
+        for (size_t i = 0; i < detections.size() &&
+             final_detections.size() < static_cast<size_t>(max_detections_);
+             ++i) {
+            if (suppressed[i] || detections[i].class_id != class_id) {
                 continue;
             }
 
-            const Detection& first = detections[i];
-            const Detection& second = detections[j];
-            const float left = std::max(first.x1, second.x1);
-            const float top = std::max(first.y1, second.y1);
-            const float right = std::min(first.x2, second.x2);
-            const float bottom = std::min(first.y2, second.y2);
-            const float intersection_width = std::max(0.0f, right - left);
-            const float intersection_height = std::max(0.0f, bottom - top);
-            const float intersection =
-                intersection_width * intersection_height;
-            const float first_area =
-                (first.x2 - first.x1) * (first.y2 - first.y1);
-            const float second_area =
-                (second.x2 - second.x1) * (second.y2 - second.y1);
-            const float union_area = first_area + second_area - intersection;
-            if (union_area > 0.0f &&
-                intersection / union_area > nms_iou_threshold_) {
-                suppressed[j] = true;
+            final_detections.push_back(detections[i]);
+            for (size_t j = i + 1; j < detections.size(); ++j) {
+                if (suppressed[j] ||
+                    detections[j].class_id != class_id) {
+                    continue;
+                }
+
+                const Detection& first = detections[i];
+                const Detection& second = detections[j];
+                const float left = std::max(first.x1, second.x1);
+                const float top = std::max(first.y1, second.y1);
+                const float right = std::min(first.x2, second.x2);
+                const float bottom = std::min(first.y2, second.y2);
+                const float intersection_width = std::max(0.0f, right - left);
+                const float intersection_height = std::max(0.0f, bottom - top);
+                const float intersection =
+                    intersection_width * intersection_height;
+                const float first_area =
+                    (first.x2 - first.x1) * (first.y2 - first.y1);
+                const float second_area =
+                    (second.x2 - second.x1) * (second.y2 - second.y1);
+                const float union_area = first_area + second_area - intersection;
+                if (union_area > 0.0f &&
+                    intersection / union_area > nms_iou_threshold_) {
+                    suppressed[j] = true;
+                }
             }
         }
     }
