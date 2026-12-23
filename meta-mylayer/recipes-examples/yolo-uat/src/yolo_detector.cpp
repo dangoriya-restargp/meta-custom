@@ -2,8 +2,16 @@
  * Small YOLOv2-COCO inference wrapper for the A3000 NPU.
  *
  * This file intentionally does not depend on the camera or DRM display.
- * It receives an ICA1 image, runs the model, and returns normalized
- * detections. That separation makes the inference stages easy to reuse.
+ *
+ * Beginner workflow:
+ *   1. Receive one camera frame in ICA1 format.
+ *   2. Resize and normalize it to the 416x416 RGB model input.
+ *   3. Run the converted YOLOv2 network on the A3000.
+ *   4. Decode the [1,425,13,13] output tensor.
+ *   5. Filter weak predictions and remove duplicate boxes with NMS.
+ *   6. Return detections in 416x416 model coordinates.
+ *
+ * The camera/display code converts these model coordinates to monitor coordinates.
  */
 
 #include "yolo_detector.hpp"
@@ -47,8 +55,9 @@ const char* kCocoClasses80[] = {
     "toothbrush"
 };
 
-// Anchors used by the official YOLOv2-COCO ONNX reference.
-// The previous 1.3221/3.1927 values belonged to a different YOLOv2 variant.
+// Typical box sizes used by the official YOLOv2-COCO model.
+// Each grid cell uses all five anchor pairs to predict five possible boxes.
+// Using anchors from another YOLO model or version produces wrong box sizes.
 const std::pair<float, float> kAnchors[] = {
     {0.57273f, 0.677385f},
     {1.87446f, 2.06253f},
@@ -67,10 +76,14 @@ YoloDetector::YoloDetector(const std::string& model_path,
       confidence_threshold_(confidence_threshold),
       nms_iou_threshold_(nms_iou_threshold),
       max_detections_(max_detections) {
+    // Constructor prepares the complete model once. Every later detect()
+    // call should only reuse the already allocated input/output memory.
     ready_ = initialize();
 }
 
 YoloDetector::~YoloDetector() {
+    // Cleanup order: unregister NPU memory, finalize the session, delete the
+    // inferencer, and then free the normalization lookup table.
     if (inferencer_) {
         if (input_external_memory_ && !input_nodes_.empty()) {
             inferencer_->unregister_external_memory(&input_nodes_[0], input_external_memory_);
@@ -90,6 +103,7 @@ YoloDetector::~YoloDetector() {
 }
 
 bool YoloDetector::initialize() {
+    // 1. Initialize the shared A3000 inferencer library.
     if (!a3000::a3000_inferencer::initialize()) {
         last_error_ = "Failed to initialize the A3000 inferencer";
         return false;
@@ -101,6 +115,7 @@ bool YoloDetector::initialize() {
         return false;
     }
 
+    // 2. Load the converted .bin model and create an NPU session.
     if (!inferencer_->inference_session(model_path_.c_str())) {
         last_error_ = inferencer_->get_last_error_message();
         if (last_error_.empty()) {
@@ -109,6 +124,9 @@ bool YoloDetector::initialize() {
         return false;
     }
 
+    // 3. Ask the session for input and output node information.
+    // We use these values instead of assuming every converted model has the
+    // same tensor shape or data type.
     input_nodes_ = inferencer_->get_input_info();
     output_nodes_ = inferencer_->get_output_info();
     if (input_nodes_.empty() || output_nodes_.empty()) {
@@ -140,9 +158,10 @@ bool YoloDetector::initialize() {
         return false;
     }
 
-    // Standard layouts:
-    //   125 channels = 5 anchors * (5 + 20 COCO classes)
-    //   425 channels = 5 anchors * (5 + 80 COCO classes)
+    // 4. Read tensor dimensions.
+    // The official YOLOv2-COCO output has 425 channels:
+    // 425 = 5 anchors * (5 values + 80 COCO classes).
+    // NCHW means [batch, channels, height, width].
     const int output_channels = static_cast<int>(output_shape[1]);
     grid_height_ = static_cast<int>(output_shape[2]);
     grid_width_ = static_cast<int>(output_shape[3]);
@@ -166,12 +185,15 @@ bool YoloDetector::initialize() {
         return false;
     }
 
+    // 5. Build the pixel-to-FP16 normalization table.
+    // YOLOv2 training/preprocessing treats each RGB pixel as value / 255.
     if (!prepare_normalization_table()) {
         last_error_ = "Failed to prepare the RGB normalization table";
         return false;
     }
 
-    // Allocate one caller-owned CMA input buffer and one caller-owned CMA output buffer.
+    // 6. Allocate one caller-owned CMA input buffer and output buffer.
+    // Reusing these buffers is faster and avoids allocating memory for every frame.
     input_memory_.alloc(static_cast<uint32_t>(input_nodes_[0].bytes()));
     output_memory_.alloc(static_cast<uint32_t>(output_nodes_[0].bytes()));
     if (!input_memory_.pa || !input_memory_.va ||
@@ -210,8 +232,9 @@ bool YoloDetector::initialize() {
 }
 
 bool YoloDetector::prepare_normalization_table() {
-    // YOLOv2 uses RGB values normalized as: (pixel - 0) / 255.
-    // This LUT is converted to FP16 and used by the Di1Media preprocessor.
+    // The model receives values from 0.0 to 1.0, not 0 to 255.
+    // This lookup table stores every possible RGB value (0-255) as FP16 / 255.
+    // Di1Media uses the table while converting and resizing the camera frame.
     static uint16_t lut_storage[3][256] = {};
     const uint16_t* lut[3] = {lut_storage[0], lut_storage[1], lut_storage[2]};
 
@@ -234,7 +257,8 @@ bool YoloDetector::detect(const di1media::Image& camera_frame,
         return false;
     }
 
-    // Destination is the model input tensor in RGB planar FP16 layout.
+    // 1. Create a view over the model's allocated CMA input buffer.
+    // The final tensor layout is RGB planar, FP16, and 416x416.
     di1media::Image model_input(
         model_width_, model_height_,
         input_memory_.pa,
@@ -242,14 +266,15 @@ bool YoloDetector::detect(const di1media::Image& camera_frame,
         di1media::VIDEO_FMT_RGB888_PLANE,
         input_memory_.size);
 
-    // The Windows reference stretches BGR -> RGB to exactly 416x416.
-    // Use the same stretch preprocessing for the NPU input.
+    // 2. Preprocess: resize camera RGB to exactly 416x416 and normalize pixels.
+    // Keep this behavior identical to the Windows reference code.
     if (di1media::image_preproc(
             &model_input, &camera_frame, false, normalization_table_) < 0) {
         last_error_ = "Failed to preprocess camera frame for YOLOv2";
         return false;
     }
 
+    // 3. Run the model on the A3000.
     if (!inferencer_->run(input_nodes_, output_nodes_)) {
         last_error_ = inferencer_->get_last_error_message();
         if (last_error_.empty()) {
@@ -263,7 +288,10 @@ bool YoloDetector::detect(const di1media::Image& camera_frame,
         return false;
     }
 
+    // 4. Read the [1,425,13,13] FP16 result.
     const __fp16* output = reinterpret_cast<const __fp16*>(output_memory_.va);
+
+    // 5. Decode all anchors and apply NMS to remove duplicate detections.
     decode_output(output, detections);
     apply_nms(detections);
 
@@ -287,6 +315,8 @@ bool YoloDetector::detect(const di1media::Image& camera_frame,
 }
 
 float YoloDetector::sigmoid(float value) const {
+    // Sigmoid converts one raw value to a probability from 0.0 to 1.0.
+    // It is used for box offsets and objectness.
     return 1.0f / (1.0f + std::exp(-value));
 }
 
@@ -306,9 +336,10 @@ void YoloDetector::decode_output(const __fp16* output,
                                  std::vector<Detection>& detections) {
     detections.clear();
 
-    // Layout: [batch, channels, grid_height, grid_width].
-    // 25 channels per anchor for 20 classes.
-    // 85 channels per anchor for the official 80-class ONNX model.
+    // YOLOv2 splits the image into a 13x13 grid.
+    // Each grid cell has 5 anchors. The official 80-class model stores:
+    // tx, ty, tw, th, objectness, and 80 class probabilities per anchor.
+    // Channel layout: [anchor][value][grid_y][grid_x].
     const int channels_per_anchor = 5 + num_classes_;
     const int stride_height = grid_width_;
     const int stride_channel = grid_height_ * grid_width_;
@@ -319,6 +350,8 @@ void YoloDetector::decode_output(const __fp16* output,
                 const int base = anchor * channels_per_anchor * stride_channel
                                + grid_y * stride_height + grid_x;
 
+                // tx/ty locate the box center inside this grid cell.
+                // tw/th adjust the selected anchor's width and height.
                 const float tx = static_cast<float>(output[base]);
                 const float ty = static_cast<float>(output[base + stride_channel]);
                 const float tw = std::max(-10.0f, std::min(
@@ -328,6 +361,8 @@ void YoloDetector::decode_output(const __fp16* output,
                 const float objectness =
                     sigmoid(static_cast<float>(output[base + 4 * stride_channel]));
 
+                // Softmax chooses the most likely of the 80 COCO classes.
+                // Using independent sigmoid values here would be incorrect.
                 float max_class_raw = -FLT_MAX;
                 for (int class_id = 0; class_id < num_classes_; ++class_id) {
                     max_class_raw = std::max(max_class_raw,
@@ -359,6 +394,9 @@ void YoloDetector::decode_output(const __fp16* output,
                     continue;
                 }
 
+                // Convert YOLO grid coordinates into a final 416x416 box.
+                // The box starts as center_x/center_y and is converted to
+                // x1/y1/x2/y2, which is easier to draw and pass to NMS.
                 const float center_x =
                     (sigmoid(tx) + grid_x) / static_cast<float>(grid_width_);
                 const float center_y =
@@ -388,6 +426,9 @@ void YoloDetector::decode_output(const __fp16* output,
 }
 
 void YoloDetector::apply_nms(std::vector<Detection>& detections) {
+    // NMS means Non-Maximum Suppression.
+    // It removes duplicate boxes for the same object while keeping the box
+    // with the highest confidence. NMS is processed separately per COCO class.
     std::sort(detections.begin(), detections.end(),
               [](const Detection& left, const Detection& right) {
                   return left.confidence > right.confidence;

@@ -29,9 +29,9 @@ struct Detection {
  *
  * It uses:
  * - one fixed-shape model input;
- * - one [1, 125, 13, 13] or [1, 425, 13, 13] FP16 output tensor;
+ * - one [1, 425, 13, 13] FP16 output tensor for the official 80-class model;
  * - five YOLOv2 anchors;
- * - 20 COCO classes.
+ * - 80 COCO classes.
  *
  * Caller-owned CMA memory is registered with the inferencer through external
  * memory handles. The camera frame is preprocessed by Di1Media hardware APIs.

@@ -1,5 +1,5 @@
 # meta-mylayer/recipes-examples/yolo-uat/yolo-uat_1.0.bb
-SUMMARY = "Simple Camera Display Demo using Di1Media"
+SUMMARY = "YOLOv2-COCO model inference pipeline sample program"
 LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda2f7b4f302"
 
